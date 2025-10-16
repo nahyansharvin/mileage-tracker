@@ -1,9 +1,15 @@
 import { useState } from 'react';
 
 const AddRefuelForm = ({ vehicles, onAddRefuel, selectedVehicleId }) => {
+  // Get today's date in YYYY-MM-DD format
+  const getTodayDate = () => {
+    const today = new Date();
+    return today.toISOString().split('T')[0];
+  };
+
   const [form, setForm] = useState({
     vehicleId: selectedVehicleId ? selectedVehicleId.toString() : '',
-    date: '',
+    date: getTodayDate(),
     odometer: '',
     fuelLiters: '',
     cost: '',
@@ -26,7 +32,7 @@ const AddRefuelForm = ({ vehicles, onAddRefuel, selectedVehicleId }) => {
       date: new Date(form.date),
       isFullTank: form.isFullTank
     });
-    setForm({ vehicleId: selectedVehicleId ? selectedVehicleId.toString() : '', date: '', odometer: '', fuelLiters: '', cost: '', isFullTank: true });
+    setForm({ vehicleId: selectedVehicleId ? selectedVehicleId.toString() : '', date: getTodayDate(), odometer: '', fuelLiters: '', cost: '', isFullTank: true });
   };
 
   return (

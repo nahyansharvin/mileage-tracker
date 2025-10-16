@@ -38,12 +38,12 @@ const RefuelList = ({ refuels, vehicles, selectedVehicleId }) => {
                 <div className="flex items-center">
                   <span className="text-sm font-medium text-gray-900 dark:text-white">{getVehicleName(refuel.vehicleId)}</span>
                   <span className="ml-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-200 dark:bg-gray-600 px-2 py-1 rounded-full">
-                    {refuel.date.toLocaleDateString()}
+                    {refuel.date.toLocaleDateString('en-GB')}
                   </span>
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold text-green-600 dark:text-green-400">
-                    {refuel.kmpl.toFixed(2)} KMPL
+                    {refuel.kmpl !== null && refuel.kmpl !== undefined ? refuel.kmpl.toFixed(2) + ' KMPL' : 'N/A'}
                   </div>
                 </div>
               </div>

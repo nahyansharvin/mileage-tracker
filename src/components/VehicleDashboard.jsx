@@ -1,9 +1,11 @@
 import { useState } from 'react';
 
-const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicle }) => {
+const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId }) => {
   const [timeRange, setTimeRange] = useState('all');
 
-  const selectedVehicle = vehicles.find(v => v.id === selectedVehicleId);
+  // Convert selectedVehicleId to number if it's a string to handle type coercion
+  const vehicleId = typeof selectedVehicleId === 'string' ? parseInt(selectedVehicleId) : selectedVehicleId;
+  const selectedVehicle = vehicles.find(v => v.id === vehicleId);
 
   if (!selectedVehicle) {
     return (
@@ -19,11 +21,45 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
   }
 
   // Filter refuels for selected vehicle
-  const vehicleRefuels = refuels.filter(r => r.vehicleId === selectedVehicle.id).sort((a, b) => new Date(b.date) - new Date(a.date));
+  const vehicleRefuels = refuels.filter(r => r.vehicleId === vehicleId).sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  // Calculate KMPL for tank-to-tank (only for full tank refuels)
+  const refuelsWithKmpl = vehicleRefuels.map((refuel, index) => {
+    if (index === 0 || !refuel.isFullTank) {
+      // First refuel or not a full tank, can't calculate tank-to-tank
+      return { ...refuel, kmpl: null, distance: 0, tankToTank: false };
+    }
+    
+    // Find the previous full tank refuel
+    let prevFullTankIndex = -1;
+    for (let i = index - 1; i >= 0; i--) {
+      if (vehicleRefuels[i].isFullTank) {
+        prevFullTankIndex = i;
+        break;
+      }
+    }
+    
+    if (prevFullTankIndex === -1) {
+      // No previous full tank found
+      return { ...refuel, kmpl: null, distance: 0, tankToTank: false };
+    }
+    
+    const prevRefuel = vehicleRefuels[prevFullTankIndex];
+    const distance = refuel.odometer - prevRefuel.odometer;
+    
+    // Calculate total fuel consumed between the two full tanks
+    let totalFuel = refuel.fuelLiters;
+    for (let i = prevFullTankIndex + 1; i < index; i++) {
+      totalFuel += vehicleRefuels[i].fuelLiters;
+    }
+    
+    const kmpl = distance > 0 && totalFuel > 0 ? distance / totalFuel : null;
+    return { ...refuel, kmpl, distance, tankToTank: true };
+  });
 
   // Filter by time range
   const now = new Date();
-  const filteredRefuels = vehicleRefuels.filter(refuel => {
+  const filteredRefuels = refuelsWithKmpl.filter(refuel => {
     if (timeRange === 'all') return true;
     const refuelDate = new Date(refuel.date);
     const daysDiff = (now - refuelDate) / (1000 * 60 * 60 * 24);
@@ -36,21 +72,26 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
   });
 
   // Calculate statistics
-  const totalRefuels = filteredRefuels.length;
   const totalFuel = filteredRefuels.reduce((sum, r) => sum + r.fuelLiters, 0);
   const totalCost = filteredRefuels.reduce((sum, r) => sum + r.cost, 0);
-  const averageKmpl = filteredRefuels.length > 0 ? filteredRefuels.reduce((sum, r) => sum + r.kmpl, 0) / filteredRefuels.length : 0;
-  const totalDistance = filteredRefuels.reduce((sum, r) => sum + (r.kmpl * r.fuelLiters), 0);
+  
+  // Only include tank-to-tank calculations for average
+  const tankToTankRefuels = filteredRefuels.filter(r => r.tankToTank && r.kmpl !== null);
+  const tankToTankKmpl = tankToTankRefuels.length > 0 
+    ? tankToTankRefuels.reduce((sum, r) => sum + r.kmpl, 0) / tankToTankRefuels.length 
+    : 0;
+  
+  const totalDistance = filteredRefuels.reduce((sum, r) => sum + r.distance, 0);
 
-  // Calculate best and worst KMPL
-  const kmplValues = filteredRefuels.map(r => r.kmpl).filter(k => k > 0);
+  // Calculate best and worst KMPL from tank-to-tank data
+  const kmplValues = tankToTankRefuels.map(r => r.kmpl).filter(k => k > 0);
   const bestKmpl = kmplValues.length > 0 ? Math.max(...kmplValues) : 0;
   const worstKmpl = kmplValues.length > 0 ? Math.min(...kmplValues) : 0;
 
-  // Calculate fuel efficiency trend (last 5 refuels)
-  const recentRefuels = filteredRefuels.slice(0, 5).reverse();
-  const trend = recentRefuels.length >= 2 ?
-    recentRefuels[recentRefuels.length - 1].kmpl - recentRefuels[0].kmpl : 0;
+  // Calculate fuel efficiency trend (last 5 tank-to-tank refuels)
+  const recentTankToTank = tankToTankRefuels.slice(-5);
+  const trend = recentTankToTank.length >= 2 ?
+    recentTankToTank[recentTankToTank.length - 1].kmpl - recentTankToTank[0].kmpl : 0;
 
   return (
     <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
@@ -98,17 +139,22 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="bg-gradient-to-br from-blue-50 to-blue-100 dark:from-blue-900 dark:to-blue-800 p-4 rounded-lg border border-blue-200 dark:border-blue-700">
           <div className="text-xs text-blue-600 dark:text-blue-400 uppercase tracking-wide font-medium">Total Distance</div>
-          <div className="text-2xl font-bold text-blue-900 dark:text-blue-100 mt-1">{totalDistance.toFixed(0)} km</div>
+          <div className="text-2xl font-bold text-blue-900 dark:text-blue-100 mt-1">{totalDistance?.toFixed(0)} km</div>
         </div>
 
         <div className="bg-gradient-to-br from-green-50 to-green-100 dark:from-green-900 dark:to-green-800 p-4 rounded-lg border border-green-200 dark:border-green-700">
-          <div className="text-xs text-green-600 dark:text-green-400 uppercase tracking-wide font-medium">Avg KMPL</div>
-          <div className="text-2xl font-bold text-green-900 dark:text-green-100 mt-1">{averageKmpl.toFixed(1)}</div>
+          <div className="text-xs text-green-600 dark:text-green-400 uppercase tracking-wide font-medium">Average KMPL</div>
+          <div className="text-2xl font-bold text-green-900 dark:text-green-100 mt-1">
+            {tankToTankKmpl > 0 ? tankToTankKmpl?.toFixed(1) : 'N/A'}
+          </div>
+          <div className="text-xs text-green-700 dark:text-green-300 mt-1">
+            ({tankToTankRefuels.length} calculation{tankToTankRefuels.length !== 1 ? 's' : ''})
+          </div>
         </div>
 
         <div className="bg-gradient-to-br from-purple-50 to-purple-100 dark:from-purple-900 dark:to-purple-800 p-4 rounded-lg border border-purple-200 dark:border-purple-700">
           <div className="text-xs text-purple-600 dark:text-purple-400 uppercase tracking-wide font-medium">Total Fuel</div>
-          <div className="text-2xl font-bold text-purple-900 dark:text-purple-100 mt-1">{totalFuel.toFixed(1)} L</div>
+          <div className="text-2xl font-bold text-purple-900 dark:text-purple-100 mt-1">{totalFuel?.toFixed(1)} L</div>
         </div>
 
         <div className="bg-gradient-to-br from-orange-50 to-orange-100 dark:from-orange-900 dark:to-orange-800 p-4 rounded-lg border border-orange-200 dark:border-orange-700">
@@ -121,7 +167,7 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className="bg-gray-50 dark:bg-gray-700 p-4 rounded-lg">
           <div className="text-sm text-gray-500 dark:text-gray-400 uppercase tracking-wide font-medium mb-2">Best Performance</div>
-          <div className="text-lg font-semibold text-green-600 dark:text-green-400">{bestKmpl.toFixed(1)} KMPL</div>
+          <div className="text-lg font-semibold text-green-600 dark:text-green-400">{bestKmpl?.toFixed(1)} KMPL</div>
         </div>
 
         <div className="bg-gray-50 dark:bg-gray-700 p-4 rounded-lg">
@@ -132,7 +178,7 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
         <div className="bg-gray-50 dark:bg-gray-700 p-4 rounded-lg">
           <div className="text-sm text-gray-500 dark:text-gray-400 uppercase tracking-wide font-medium mb-2">Recent Trend</div>
           <div className={`text-lg font-semibold ${trend >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-            {trend >= 0 ? '+' : ''}{trend.toFixed(1)} KMPL
+            {trend >= 0 ? '+' : ''}{trend?.toFixed(1)} KMPL
           </div>
         </div>
       </div>
@@ -153,14 +199,14 @@ const VehicleDashboard = ({ vehicles, refuels, selectedVehicleId, onSelectVehicl
               <div key={index} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                 <div className="flex items-center space-x-3">
                   <div className="text-sm font-medium text-gray-900 dark:text-white">
-                    {new Date(refuel.date).toLocaleDateString()}
+                    {new Date(refuel.date).toLocaleDateString('en-GB')}
                   </div>
                   <div className="text-sm text-gray-500 dark:text-gray-400">
                     {refuel.fuelLiters}L • ₹{refuel.cost}
                   </div>
                 </div>
                 <div className="text-sm font-semibold text-green-600 dark:text-green-400">
-                  {refuel.kmpl.toFixed(1)} KMPL
+                  {refuel.kmpl?.toFixed(1)} KMPL
                 </div>
               </div>
             ))}

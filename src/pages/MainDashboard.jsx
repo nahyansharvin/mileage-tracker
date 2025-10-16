@@ -1,5 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { logout } from '../firebase';
+import { useVehicles } from '../hooks/useVehicles';
+import { useRefuels } from '../hooks/useRefuels';
 import VehicleList from '../components/VehicleList';
 import VehicleDashboard from '../components/VehicleDashboard';
 import AddVehicleForm from '../components/AddVehicleForm';
@@ -9,129 +12,83 @@ import RefuelList from '../components/RefuelList';
 // Main Dashboard Component
 function MainDashboard() {
   const navigate = useNavigate();
-  const [vehicles, setVehicles] = useState([
-    { id: 1, name: 'My Car', make: 'Toyota', model: 'Camry', year: 2020, type: 'car' },
-    { id: 2, name: 'My Bike', make: 'Honda', model: 'CBR', year: 2019, type: 'bike' }
-  ]);
-  const [refuels, setRefuels] = useState([
-    {
-      id: 1,
-      vehicleId: 1,
-      date: new Date('2024-08-01'),
-      odometer: 14500,
-      fuelLiters: 48,
-      cost: 2880,
-      kmpl: 17.8,
-      isFullTank: true
-    },
-    {
-      id: 2,
-      vehicleId: 1,
-      date: new Date('2024-08-15'),
-      odometer: 14700,
-      fuelLiters: 45,
-      cost: 2700,
-      kmpl: 18.5,
-      isFullTank: false
-    },
-    {
-      id: 3,
-      vehicleId: 1,
-      date: new Date('2024-09-01'),
-      odometer: 15000,
-      fuelLiters: 45,
-      cost: 2700,
-      kmpl: 18.5,
-      isFullTank: true
-    },
-    {
-      id: 4,
-      vehicleId: 1,
-      date: new Date('2024-09-15'),
-      odometer: 15200,
-      fuelLiters: 42,
-      cost: 2520,
-      kmpl: 19.2,
-      isFullTank: false
-    },
-    {
-      id: 5,
-      vehicleId: 1,
-      date: new Date('2024-10-01'),
-      odometer: 15450,
-      fuelLiters: 44,
-      cost: 2640,
-      kmpl: 18.9,
-      isFullTank: true
-    },
-    {
-      id: 6,
-      vehicleId: 2,
-      date: new Date('2024-08-05'),
-      odometer: 7800,
-      fuelLiters: 16,
-      cost: 1280,
-      kmpl: 33.5,
-      isFullTank: true
-    },
-    {
-      id: 7,
-      vehicleId: 2,
-      date: new Date('2024-08-20'),
-      odometer: 7950,
-      fuelLiters: 15,
-      cost: 1200,
-      kmpl: 35.0,
-      isFullTank: false
-    },
-    {
-      id: 8,
-      vehicleId: 2,
-      date: new Date('2024-09-05'),
-      odometer: 8000,
-      fuelLiters: 15,
-      cost: 1200,
-      kmpl: 35.0,
-      isFullTank: true
-    },
-    {
-      id: 9,
-      vehicleId: 2,
-      date: new Date('2024-09-20'),
-      odometer: 8200,
-      fuelLiters: 14,
-      cost: 1120,
-      kmpl: 36.5,
-      isFullTank: false
-    },
-    {
-      id: 10,
-      vehicleId: 2,
-      date: new Date('2024-10-05'),
-      odometer: 8350,
-      fuelLiters: 15,
-      cost: 1200,
-      kmpl: 35.8,
-      isFullTank: true
-    }
-  ]);
+  const { vehicles, loading: vehiclesLoading, addVehicle } = useVehicles();
+  const { refuels, addRefuel } = useRefuels();
   const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
-  const [selectedVehicleId, setSelectedVehicleId] = useState(vehicles.length > 0 ? vehicles[0].id : null);
+  const [selectedVehicleId, setSelectedVehicleId] = useState(null);
 
-  const addVehicle = (vehicle) => {
-    setVehicles([...vehicles, vehicle]);
-    setIsVehicleModalOpen(false);
+  // Calculate KMPL for all refuels using tank-to-tank method
+  const refuelsWithKmpl = refuels.map(refuel => {
+    const vehicleRefuels = refuels
+      .filter(r => r.vehicleId === refuel.vehicleId)
+      .sort((a, b) => a.odometer - b.odometer);
+    
+    const currentIndex = vehicleRefuels.findIndex(r => r.id === refuel.id);
+    
+    // Only calculate for full tank refuels
+    if (currentIndex === 0 || !refuel.isFullTank) {
+      return { ...refuel, kmpl: null, tankToTank: false };
+    }
+    
+    // Find the previous full tank refuel
+    let prevFullTankIndex = -1;
+    for (let i = currentIndex - 1; i >= 0; i--) {
+      if (vehicleRefuels[i].isFullTank) {
+        prevFullTankIndex = i;
+        break;
+      }
+    }
+    
+    if (prevFullTankIndex === -1) {
+      return { ...refuel, kmpl: null, tankToTank: false };
+    }
+    
+    const prevRefuel = vehicleRefuels[prevFullTankIndex];
+    const distance = refuel.odometer - prevRefuel.odometer;
+    
+    // Calculate total fuel consumed between the two full tanks
+    let totalFuel = refuel.fuelLiters;
+    for (let i = prevFullTankIndex + 1; i < currentIndex; i++) {
+      totalFuel += vehicleRefuels[i].fuelLiters;
+    }
+    
+    const kmpl = distance > 0 && totalFuel > 0 ? distance / totalFuel : null;
+    return { ...refuel, kmpl, tankToTank: true };
+  });
+
+  useEffect(() => {
+    if (!vehiclesLoading && vehicles.length > 0 && !selectedVehicleId) {
+      setSelectedVehicleId(vehicles[0].id);
+    }
+  }, [vehicles, vehiclesLoading, selectedVehicleId]);
+
+  const handleAddVehicle = async (vehicle) => {
+    try {
+      await addVehicle(vehicle);
+      setIsVehicleModalOpen(false);
+    } catch (error) {
+      console.error('Error adding vehicle:', error);
+    }
   };
 
-  const addRefuel = (refuel) => {
-    const vehicleRefuels = refuels.filter(r => r.vehicleId === refuel.vehicleId).sort((a,b) => b.date - a.date);
-    const prevOdometer = vehicleRefuels.length > 0 ? vehicleRefuels[0].odometer : 0;
-    const kmpl = prevOdometer ? (refuel.odometer - prevOdometer) / refuel.fuelLiters : 0;
-    setRefuels([...refuels, { ...refuel, kmpl }]);
+  const handleAddRefuel = async (refuel) => {
+    try {
+      await addRefuel(refuel);
+    } catch (error) {
+      console.error('Error adding refuel:', error);
+    }
   };
 
   const handleViewDetails = (vehicleId) => {
     navigate(`/vehicle/${vehicleId}`);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch (error) {
+      console.error('Error logging out:', error);
+    }
   };
 
   return (
@@ -140,7 +97,18 @@ function MainDashboard() {
         <div className="mx-auto px-6 py-8">
           <div className="flex items-center justify-between">
             <h1 className="text-3xl font-bold tracking-tight">Mileage Tracker</h1>
-            <div className="text-sm opacity-90">Track your vehicle's fuel efficiency</div>
+            <div className="flex items-center space-x-4">
+              <div className="text-sm opacity-90">Track your vehicle's fuel efficiency</div>
+              <button
+                onClick={handleLogout}
+                className="px-4 py-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors duration-200 flex items-center space-x-2"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                <span>Logout</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -184,7 +152,12 @@ function MainDashboard() {
               <div>
                 <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Average KMPL</h3>
                 <p className="text-3xl font-bold text-gray-900 dark:text-white mt-1">
-                  {refuels.length ? (refuels.reduce((sum, r) => sum + r.kmpl, 0) / refuels.length).toFixed(2) : '0.00'}
+                  {(() => {
+                    const tankToTankRefuels = refuelsWithKmpl.filter(r => r.tankToTank && r.kmpl !== null);
+                    return tankToTankRefuels.length 
+                      ? (tankToTankRefuels.reduce((sum, r) => sum + r.kmpl, 0) / tankToTankRefuels.length).toFixed(2) 
+                      : 'N/A';
+                  })()}
                 </p>
               </div>
               <div className="p-3 bg-purple-100 dark:bg-purple-900 rounded-full">
@@ -218,7 +191,7 @@ function MainDashboard() {
             </div>
             <VehicleDashboard
               vehicles={vehicles}
-              refuels={refuels}
+              refuels={refuelsWithKmpl}
               selectedVehicleId={selectedVehicleId}
               onSelectVehicle={setSelectedVehicleId}
             />
@@ -227,7 +200,7 @@ function MainDashboard() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           <div className="md:col-span-1 space-y-6">
-            <AddRefuelForm vehicles={vehicles} onAddRefuel={addRefuel} selectedVehicleId={selectedVehicleId} />
+            <AddRefuelForm vehicles={vehicles} onAddRefuel={handleAddRefuel} selectedVehicleId={selectedVehicleId} />
           </div>
           <div className="md:col-span-2 space-y-6">
             <VehicleList
@@ -237,7 +210,7 @@ function MainDashboard() {
               onViewDetails={handleViewDetails}
               selectedVehicleId={selectedVehicleId}
             />
-            <RefuelList refuels={refuels} vehicles={vehicles} selectedVehicleId={selectedVehicleId} />
+            <RefuelList refuels={refuelsWithKmpl} vehicles={vehicles} selectedVehicleId={selectedVehicleId} />
           </div>
         </div>
 
@@ -257,7 +230,7 @@ function MainDashboard() {
                     </svg>
                   </button>
                 </div>
-                <AddVehicleForm onAddVehicle={addVehicle} />
+                <AddVehicleForm onAddVehicle={handleAddVehicle} />
               </div>
             </div>
           </div>

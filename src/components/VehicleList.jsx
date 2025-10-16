@@ -103,7 +103,7 @@ const VehicleList = ({ vehicles, refuels, onOpenVehicleModal, onViewDetails, sel
                     </div>
                     {stats.lastRefuelDate && (
                       <div className="text-xs text-gray-500 dark:text-gray-400">
-                        Last: {new Date(stats.lastRefuelDate).toLocaleDateString()}
+                        Last: {new Date(stats.lastRefuelDate).toLocaleDateString('en-GB')}
                       </div>
                     )}
                     <div className="mt-1">

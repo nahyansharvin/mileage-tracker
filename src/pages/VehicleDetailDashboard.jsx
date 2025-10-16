@@ -1,25 +1,8 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useVehicles } from '../hooks/useVehicles';
+import { useRefuels } from '../hooks/useRefuels';
 import { LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-
-// Mock data - in a real app, this would come from a context or API
-const mockVehicles = [
-  { id: 1, name: 'My Car', make: 'Toyota', model: 'Camry', year: 2020, type: 'car' },
-  { id: 2, name: 'My Bike', make: 'Honda', model: 'CBR', year: 2019, type: 'bike' }
-];
-
-const mockRefuels = [
-  { id: 1, vehicleId: 1, date: new Date('2024-08-01'), odometer: 14500, fuelLiters: 48, cost: 2880, kmpl: 17.8, isFullTank: true },
-  { id: 2, vehicleId: 1, date: new Date('2024-08-15'), odometer: 14700, fuelLiters: 45, cost: 2700, kmpl: 18.5, isFullTank: false },
-  { id: 3, vehicleId: 1, date: new Date('2024-09-01'), odometer: 15000, fuelLiters: 45, cost: 2700, kmpl: 18.5, isFullTank: true },
-  { id: 4, vehicleId: 1, date: new Date('2024-09-15'), odometer: 15200, fuelLiters: 42, cost: 2520, kmpl: 19.2, isFullTank: false },
-  { id: 5, vehicleId: 1, date: new Date('2024-10-01'), odometer: 15450, fuelLiters: 44, cost: 2640, kmpl: 18.9, isFullTank: true },
-  { id: 6, vehicleId: 2, date: new Date('2024-08-05'), odometer: 7800, fuelLiters: 16, cost: 1280, kmpl: 33.5, isFullTank: true },
-  { id: 7, vehicleId: 2, date: new Date('2024-08-20'), odometer: 7950, fuelLiters: 15, cost: 1200, kmpl: 35.0, isFullTank: false },
-  { id: 8, vehicleId: 2, date: new Date('2024-09-05'), odometer: 8000, fuelLiters: 15, cost: 1200, kmpl: 35.0, isFullTank: true },
-  { id: 9, vehicleId: 2, date: new Date('2024-09-20'), odometer: 8200, fuelLiters: 14, cost: 1120, kmpl: 36.5, isFullTank: false },
-  { id: 10, vehicleId: 2, date: new Date('2024-10-05'), odometer: 8350, fuelLiters: 15, cost: 1200, kmpl: 35.8, isFullTank: true }
-];
 
 const VehicleDetailDashboard = () => {
   const { vehicleId } = useParams();
@@ -27,30 +10,70 @@ const VehicleDetailDashboard = () => {
   const [timeRange, setTimeRange] = useState('all');
   const [chartType, setChartType] = useState('line');
 
-  const vehicle = mockVehicles.find(v => v.id === parseInt(vehicleId));
-  const vehicleRefuels = mockRefuels.filter(r => r.vehicleId === parseInt(vehicleId)).sort((a, b) => new Date(a.date) - new Date(b.date));
+  // Convert vehicleId from string (URL param) to number for comparison
+  const numericVehicleId = parseInt(vehicleId);
+
+  const { vehicles, loading: vehiclesLoading } = useVehicles();
+  const { refuels, loading: refuelsLoading } = useRefuels(numericVehicleId);
+
+  const vehicle = vehicles.find(v => v.id === numericVehicleId);
+  const vehicleRefuels = refuels.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  // Calculate KMPL for tank-to-tank (only for full tank refuels)
+  const refuelsWithKmpl = vehicleRefuels.map((refuel, index) => {
+    if (index === 0 || !refuel.isFullTank) {
+      // First refuel or not a full tank, can't calculate tank-to-tank
+      return { ...refuel, kmpl: null, distance: 0, tankToTank: false };
+    }
+    
+    // Find the previous full tank refuel
+    let prevFullTankIndex = -1;
+    for (let i = index - 1; i >= 0; i--) {
+      if (vehicleRefuels[i].isFullTank) {
+        prevFullTankIndex = i;
+        break;
+      }
+    }
+    
+    if (prevFullTankIndex === -1) {
+      // No previous full tank found
+      return { ...refuel, kmpl: null, distance: 0, tankToTank: false };
+    }
+    
+    const prevRefuel = vehicleRefuels[prevFullTankIndex];
+    const distance = refuel.odometer - prevRefuel.odometer;
+    
+    // Calculate total fuel consumed between the two full tanks
+    let totalFuel = refuel.fuelLiters;
+    for (let i = prevFullTankIndex + 1; i < index; i++) {
+      totalFuel += vehicleRefuels[i].fuelLiters;
+    }
+    
+    const kmpl = distance > 0 && totalFuel > 0 ? distance / totalFuel : null;
+    return { ...refuel, kmpl, distance, tankToTank: true };
+  });
 
   // Filter by time range
   const filteredRefuels = useMemo(() => {
-    if (timeRange === 'all') return vehicleRefuels;
+    if (timeRange === 'all') return refuelsWithKmpl;
     const now = new Date();
     const days = timeRange === '30d' ? 30 : timeRange === '90d' ? 90 : 7;
-    return vehicleRefuels.filter(refuel => {
+    return refuelsWithKmpl.filter(refuel => {
       const refuelDate = new Date(refuel.date);
       return (now - refuelDate) / (1000 * 60 * 60 * 24) <= days;
     });
-  }, [vehicleRefuels, timeRange]);
+  }, [refuelsWithKmpl, timeRange]);
 
   // Prepare chart data
   const chartData = useMemo(() => {
     return filteredRefuels.map((refuel, index) => ({
-      date: new Date(refuel.date).toLocaleDateString(),
-      kmpl: refuel.kmpl,
+      date: new Date(refuel.date).toLocaleDateString('en-GB'),
+      kmpl: refuel.kmpl || 0,
       cost: refuel.cost,
       fuelLiters: refuel.fuelLiters,
       odometer: refuel.odometer,
-      cumulativeDistance: index === 0 ? refuel.kmpl * refuel.fuelLiters :
-        filteredRefuels.slice(0, index + 1).reduce((sum, r) => sum + (r.kmpl * r.fuelLiters), 0)
+      cumulativeDistance: index === 0 ? (refuel.kmpl || 0) * refuel.fuelLiters :
+        filteredRefuels.slice(0, index + 1).reduce((sum, r) => sum + ((r.kmpl || 0) * r.fuelLiters), 0)
     }));
   }, [filteredRefuels]);
 
@@ -58,15 +81,23 @@ const VehicleDetailDashboard = () => {
   const stats = useMemo(() => {
     if (filteredRefuels.length === 0) return null;
 
+    // Only include tank-to-tank calculations for statistics
+    const tankToTankRefuels = filteredRefuels.filter(r => r.tankToTank && r.kmpl !== null);
+
     const totalRefuels = filteredRefuels.length;
     const totalFuel = filteredRefuels.reduce((sum, r) => sum + r.fuelLiters, 0);
     const totalCost = filteredRefuels.reduce((sum, r) => sum + r.cost, 0);
-    const averageKmpl = filteredRefuels.reduce((sum, r) => sum + r.kmpl, 0) / filteredRefuels.length;
-    const totalDistance = filteredRefuels.reduce((sum, r) => sum + (r.kmpl * r.fuelLiters), 0);
+    
+    // Tank-to-tank average (only full tank refuels with valid KMPL)
+    const tankToTankKmpl = tankToTankRefuels.length > 0
+      ? tankToTankRefuels.reduce((sum, r) => sum + r.kmpl, 0) / tankToTankRefuels.length
+      : 0;
+    
+    const totalDistance = filteredRefuels.reduce((sum, r) => sum + r.distance, 0);
 
-    const kmplValues = filteredRefuels.map(r => r.kmpl);
-    const bestKmpl = Math.max(...kmplValues);
-    const worstKmpl = Math.min(...kmplValues);
+    const kmplValues = tankToTankRefuels.map(r => r.kmpl).filter(k => k > 0);
+    const bestKmpl = kmplValues.length > 0 ? Math.max(...kmplValues) : 0;
+    const worstKmpl = kmplValues.length > 0 ? Math.min(...kmplValues) : 0;
 
     // Calculate monthly fuel consumption
     const monthlyData = {};
@@ -84,10 +115,11 @@ const VehicleDetailDashboard = () => {
       totalRefuels,
       totalFuel,
       totalCost,
-      averageKmpl,
+      tankToTankKmpl,
       totalDistance,
       bestKmpl,
       worstKmpl,
+      tankToTankCount: tankToTankRefuels.length,
       monthlyData: Object.entries(monthlyData).map(([month, data]) => ({
         month,
         fuel: data.fuel,
@@ -157,22 +189,27 @@ const VehicleDetailDashboard = () => {
     };
   }, [filteredRefuels]);
 
-  // Cost efficiency data for pie chart
-  const costEfficiencyData = useMemo(() => {
-    if (!stats) return [];
-    const avgCostPerLiter = stats.totalCost / stats.totalFuel;
-    return [
-      { name: 'Fuel Cost', value: stats.totalCost, color: '#ef4444' },
-      { name: 'Efficiency Savings', value: Math.max(0, (stats.averageKmpl - 10) * 100), color: '#10b981' }
-    ];
-  }, [stats]);
+  if (vehiclesLoading || refuelsLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600 dark:text-gray-400">Loading vehicle details...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!vehicle) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-800 p-6">
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center">
-          <p className="text-gray-500 dark:text-gray-400">Vehicle not found</p>
-          <button onClick={() => navigate('/')} className="mt-4 bg-blue-600 text-white px-4 py-2 rounded-lg">
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">Vehicle Not Found</h2>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">The vehicle you're looking for doesn't exist.</p>
+          <button
+            onClick={() => navigate('/')}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+          >
             Back to Dashboard
           </button>
         </div>
@@ -238,8 +275,13 @@ const VehicleDetailDashboard = () => {
             <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Avg KMPL</h3>
-                  <p className="text-2xl font-bold text-green-600 dark:text-green-400 mt-1">{stats.averageKmpl.toFixed(1)}</p>
+                  <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">Average KMPL</h3>
+                  <p className="text-2xl font-bold text-green-600 dark:text-green-400 mt-1">
+                    {stats.tankToTankKmpl > 0 ? stats.tankToTankKmpl.toFixed(1) : 'N/A'}
+                  </p>
+                  <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                    ({stats.tankToTankCount} full tank{stats.tankToTankCount !== 1 ? 's' : ''})
+                  </p>
                 </div>
                 <div className="p-3 bg-green-100 dark:bg-green-900 rounded-full">
                   <svg className="w-6 h-6 text-green-600 dark:text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -288,13 +330,13 @@ const VehicleDetailDashboard = () => {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                 </svg>
               </div>
-              Tank-to-Tank Mileage (Full Tank Refuels Only)
+              Average Mileage (Full Tank Refuels Only)
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-4">
               <div className="bg-gradient-to-br from-indigo-50 to-indigo-100 dark:from-indigo-900/50 dark:to-indigo-800/50 p-6 rounded-xl shadow-sm border border-indigo-200 dark:border-indigo-700">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h4 className="text-sm font-medium text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">Tank-to-Tank Avg</h4>
+                    <h4 className="text-sm font-medium text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">Average KMPL</h4>
                     <p className="text-2xl font-bold text-indigo-900 dark:text-indigo-100 mt-1">{tankToTankStats.averageTankToTankKmpl.toFixed(1)} KMPL</p>
                   </div>
                   <div className="p-3 bg-indigo-200 dark:bg-indigo-800 rounded-full">
@@ -308,7 +350,7 @@ const VehicleDetailDashboard = () => {
               <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 dark:from-emerald-900/50 dark:to-emerald-800/50 p-6 rounded-xl shadow-sm border border-emerald-200 dark:border-emerald-700">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h4 className="text-sm font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wide">Best Tank</h4>
+                    <h4 className="text-sm font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wide">Best KMPL</h4>
                     <p className="text-2xl font-bold text-emerald-900 dark:text-emerald-100 mt-1">{tankToTankStats.bestTankToTankKmpl.toFixed(1)} KMPL</p>
                   </div>
                   <div className="p-3 bg-emerald-200 dark:bg-emerald-800 rounded-full">
@@ -360,14 +402,14 @@ const VehicleDetailDashboard = () => {
                       <th className="text-left py-2 text-gray-500 dark:text-gray-400">Distance</th>
                       <th className="text-left py-2 text-gray-500 dark:text-gray-400">Total Fuel</th>
                       <th className="text-left py-2 text-gray-500 dark:text-gray-400">Refuels</th>
-                      <th className="text-left py-2 text-gray-500 dark:text-gray-400">Tank-to-Tank KMPL</th>
+                      <th className="text-left py-2 text-gray-500 dark:text-gray-400">KMPL</th>
                     </tr>
                   </thead>
                   <tbody>
                     {tankToTankStats.tankToTankMileage.map((tank, index) => (
                       <tr key={index} className="border-b border-gray-100 dark:border-gray-700">
                         <td className="py-2 text-gray-900 dark:text-white">
-                          {new Date(tank.fromDate).toLocaleDateString()} → {new Date(tank.toDate).toLocaleDateString()}
+                          {new Date(tank.fromDate).toLocaleDateString('en-GB')} → {new Date(tank.toDate).toLocaleDateString('en-GB')}
                         </td>
                         <td className="py-2 text-gray-900 dark:text-white">{tank.distance.toFixed(0)} km</td>
                         <td className="py-2 text-gray-900 dark:text-white">{tank.fuelConsumed.toFixed(1)}L</td>
@@ -511,7 +553,9 @@ const VehicleDetailDashboard = () => {
                 </div>
                 <div className="flex justify-between items-center p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                   <span className="text-sm text-gray-600 dark:text-gray-300">Average Mileage</span>
-                  <span className="font-semibold text-blue-600 dark:text-blue-400">{stats.averageKmpl.toFixed(1)} KMPL</span>
+                  <span className="font-semibold text-blue-600 dark:text-blue-400">
+                    {stats.tankToTankKmpl > 0 ? stats.tankToTankKmpl.toFixed(1) : 'N/A'} KMPL
+                  </span>
                 </div>
                 <div className="flex justify-between items-center p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg">
                   <span className="text-sm text-gray-600 dark:text-gray-300">Total Distance</span>
@@ -540,7 +584,7 @@ const VehicleDetailDashboard = () => {
               <tbody>
                 {filteredRefuels.slice(-10).reverse().map((refuel, index) => (
                   <tr key={index} className="border-b border-gray-100 dark:border-gray-700">
-                    <td className="py-2 text-gray-900 dark:text-white">{new Date(refuel.date).toLocaleDateString()}</td>
+                    <td className="py-2 text-gray-900 dark:text-white">{new Date(refuel.date).toLocaleDateString('en-GB')}</td>
                     <td className="py-2">
                       <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                         refuel.isFullTank
@@ -553,7 +597,9 @@ const VehicleDetailDashboard = () => {
                     <td className="py-2 text-gray-900 dark:text-white">{refuel.odometer.toLocaleString()} km</td>
                     <td className="py-2 text-gray-900 dark:text-white">{refuel.fuelLiters}L</td>
                     <td className="py-2 text-gray-900 dark:text-white">₹{refuel.cost}</td>
-                    <td className="py-2 font-semibold text-green-600 dark:text-green-400">{refuel.kmpl.toFixed(1)}</td>
+                    <td className="py-2 font-semibold text-green-600 dark:text-green-400">
+                      {refuel.kmpl !== null ? refuel.kmpl.toFixed(1) : 'N/A'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
