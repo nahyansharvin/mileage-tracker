@@ -6,7 +6,8 @@ const AddRefuelForm = ({ vehicles, onAddRefuel, selectedVehicleId }) => {
     date: '',
     odometer: '',
     fuelLiters: '',
-    cost: ''
+    cost: '',
+    isFullTank: true // Default to full tank
   });
 
   const handleChange = (e) => {
@@ -22,9 +23,10 @@ const AddRefuelForm = ({ vehicles, onAddRefuel, selectedVehicleId }) => {
       odometer: parseFloat(form.odometer),
       fuelLiters: parseFloat(form.fuelLiters),
       cost: parseFloat(form.cost),
-      date: new Date(form.date)
+      date: new Date(form.date),
+      isFullTank: form.isFullTank
     });
-    setForm({ vehicleId: selectedVehicleId ? selectedVehicleId.toString() : '', date: '', odometer: '', fuelLiters: '', cost: '' });
+    setForm({ vehicleId: selectedVehicleId ? selectedVehicleId.toString() : '', date: '', odometer: '', fuelLiters: '', cost: '', isFullTank: true });
   };
 
   return (
@@ -106,6 +108,24 @@ const AddRefuelForm = ({ vehicles, onAddRefuel, selectedVehicleId }) => {
               className="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 focus:ring-2 focus:ring-green-500 focus:border-transparent transition-colors"
               required
             />
+          </div>
+        </div>
+        <div className="flex items-center space-x-3 p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
+          <input
+            type="checkbox"
+            id="isFullTank"
+            name="isFullTank"
+            checked={form.isFullTank}
+            onChange={(e) => setForm({ ...form, isFullTank: e.target.checked })}
+            className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
+          />
+          <div>
+            <label htmlFor="isFullTank" className="text-sm font-medium text-gray-900 dark:text-white cursor-pointer">
+              This is a full tank refuel
+            </label>
+            <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
+              Check this if you filled the tank completely. This helps calculate accurate tank-to-tank mileage.
+            </p>
           </div>
         </div>
         <button type="submit" className="w-full bg-green-600 hover:bg-green-700 dark:bg-green-700 dark:hover:bg-green-800 text-white font-medium py-3 px-4 rounded-lg transition-colors focus:ring-2 focus:ring-green-500 focus:ring-offset-2">
